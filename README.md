@@ -31,8 +31,8 @@ flowchart LR
     C -->|"scope: resourceGroup(sub, rg) — one per AI"| R[modules/app-insights-role-assignments.bicep]
     C --> AG[["SRE Agent<br/>Microsoft.App/agents"]]
     R --> AI[["App Insights<br/>Microsoft.Insights/components"]]
-    R -->|grants Reader + Monitoring Reader| UAMI[UAMI Principal]
-    AG -->|child: connectors[]| K[AppInsights connectors]
+    R -->|"grants Reader + Monitoring Reader"| UAMI[UAMI Principal]
+    AG -->|"child: connectors"| K[AppInsights connectors]
     K -.uses.-> UAMI
 ```
 
