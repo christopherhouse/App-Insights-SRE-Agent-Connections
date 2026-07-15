@@ -1,0 +1,34 @@
+# ─── Bicep ─────────────────────────────────────────────────────────────
+# Compiled ARM output from `bicep build` / `az bicep build`
+*.json.tmp
+main.json
+*.bicep.json
+# Bicep restore/cache
+.bicep/
+
+# ─── Azure CLI / azd ───────────────────────────────────────────────────
+.azure/
+azd-cache/
+
+# ─── Local secrets / parameter overrides ───────────────────────────────
+# Keep the checked-in main.bicepparam, but ignore anything meant for local use
+*.local.bicepparam
+*.secret.bicepparam
+*.parameters.json
+!main.parameters.json
+.env
+.env.*
+
+# ─── Editors / OS ──────────────────────────────────────────────────────
+.vscode/
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# ─── Logs / scratch ────────────────────────────────────────────────────
+*.log
+scratch.*
+scratch/
+tmp/
