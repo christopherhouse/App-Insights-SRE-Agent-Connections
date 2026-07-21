@@ -41,12 +41,12 @@ Both flavours produce the same thing. Pick one and ignore the other, or keep the
 
 ```mermaid
 flowchart LR
-    P["Params<br/>(main.bicepparam / terraform.tfvars)"] --> M["Bicep or Terraform"]
+    P["Params: main.bicepparam or terraform.tfvars"] --> M["Bicep or Terraform"]
     M -->|"scope: each AI's RG"| R["Role assignments"]
-    M --> AG[["SRE Agent<br/>Microsoft.App/agents"]]
-    R --> AI[["App Insights<br/>Microsoft.Insights/components"]]
-    R -->|"grants Reader + Monitoring Reader"| UAMI[UAMI Principal]
-    AG -->|"child: connectors"| K[AppInsights connectors]
+    M --> AG["SRE Agent<br>Microsoft.App/agents"]
+    R --> AI["App Insights<br>Microsoft.Insights/components"]
+    R -->|"grants Reader + Monitoring Reader"| UAMI["UAMI Principal"]
+    AG -->|"child: connectors"| K["AppInsights connectors"]
     K -.uses.-> UAMI
 ```
 
