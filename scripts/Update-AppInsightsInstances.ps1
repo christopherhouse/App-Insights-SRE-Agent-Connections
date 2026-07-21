@@ -2,23 +2,25 @@
 <#
 .SYNOPSIS
     Scans Azure subscriptions, resource groups, and/or tag selectors for Application
-    Insights resources and writes them into the `appInsightsInstances` array of
-    main.bicepparam.
+    Insights resources and writes them into the instances array of the Bicep
+    (main.bicepparam) or Terraform (terraform.tfvars) parameter file.
 
 .DESCRIPTION
     Uses Azure Resource Graph (via `az graph query`) to find all
     Microsoft.Insights/components resources in the specified scopes, then rewrites the
-    `param appInsightsInstances = [ ... ]` block of the target .bicepparam file.
+    instances block of the target parameter file. The -Backend switch selects the format:
+      bicep -> `param appInsightsInstances = [ ... ]` in infra/bicep/main.bicepparam
+      tf    -> `app_insights_instances = [ ... ]`     in infra/tf/terraform.tfvars
 
     Scopes: any combination of -Subscriptions, -ResourceGroups, and -Tags. Tags may be
     supplied on their own — in which case every enabled subscription visible to the
     caller is scanned and filtered by the tag selector. Tag matches consider tags on the
     App Insights resource OR on its parent resource group.
 
-    Behavior is NON-ADDITIVE / DESTRUCTIVE: the entire existing `appInsightsInstances`
-    array is replaced with exactly what the current scan returns. Any App Insights not
-    covered by the scopes/tags you pass will be dropped from the file. Nothing else in
-    the .bicepparam is modified. Use -WhatIf to preview before writing.
+    Behavior is NON-ADDITIVE / DESTRUCTIVE: the entire existing instances array is
+    replaced with exactly what the current scan returns. Any App Insights not covered by
+    the scopes/tags you pass will be dropped from the file. Nothing else in the parameter
+    file is modified. Use -WhatIf to preview before writing.
 
     De-duplication rules:
       - If a subscription is passed in -Subscriptions, ANY -ResourceGroups entry inside
@@ -49,17 +51,27 @@
     How to combine multiple -Tags entries. 'And' (default) requires every tag to match;
     'Or' requires at least one.
 
-.PARAMETER BicepParamFile
-    Path to the .bicepparam file to update. Defaults to ../main.bicepparam relative to
-    this script.
+.PARAMETER Backend
+    Which parameter file format to write: 'bicep' (default) or 'tf'. Controls both the
+    default target file and the emitted syntax.
+
+.PARAMETER ParamFile
+    Path to the parameter file to update. Aliased as -BicepParamFile for back-compat.
+    Defaults by -Backend: ../infra/bicep/main.bicepparam (bicep) or
+    ../infra/tf/terraform.tfvars (tf), relative to this script.
 
 .PARAMETER WhatIf
     Show the proposed new block without writing to disk.
 
 .EXAMPLE
+    # Bicep (default) — two full subs plus one RG in a third sub.
     ./Update-AppInsightsInstances.ps1 `
         -Subscriptions '<sub-id-1>','<sub-id-2>' `
         -ResourceGroups '<sub-id-3>/<rg-name>'
+
+.EXAMPLE
+    # Terraform — write the same scan into infra/tf/terraform.tfvars instead.
+    ./Update-AppInsightsInstances.ps1 -Backend tf -Subscriptions '<sub-id-1>'
 
 .EXAMPLE
     # Sub A is scanned fully; the RG entry for sub A is ignored automatically.
@@ -90,7 +102,14 @@ param(
     [ValidateSet('And', 'Or')]
     [string] $TagMatch = 'And',
 
-    [string] $BicepParamFile = (Join-Path $PSScriptRoot '..\main.bicepparam')
+    [ValidateSet('bicep', 'tf')]
+    [string] $Backend = 'bicep',
+
+    # Target parameter file. Defaults by -Backend:
+    #   bicep -> ../infra/bicep/main.bicepparam   (updates `param appInsightsInstances = [ ... ]`)
+    #   tf    -> ../infra/tf/terraform.tfvars      (updates `app_insights_instances = [ ... ]`)
+    [Alias('BicepParamFile')]
+    [string] $ParamFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,8 +132,18 @@ try {
     throw "You are not logged in to Azure CLI. Run 'az login' first."
 }
 
-$BicepParamFile = (Resolve-Path $BicepParamFile).Path
-Write-Host "Target file: $BicepParamFile"
+# Resolve the default target file from the chosen backend if not explicitly supplied.
+if ([string]::IsNullOrWhiteSpace($ParamFile)) {
+    $ParamFile = if ($Backend -eq 'tf') {
+        Join-Path $PSScriptRoot '..\infra\tf\terraform.tfvars'
+    } else {
+        Join-Path $PSScriptRoot '..\infra\bicep\main.bicepparam'
+    }
+}
+
+$ParamFile = (Resolve-Path $ParamFile).Path
+Write-Host "Backend:     $Backend"
+Write-Host "Target file: $ParamFile"
 
 # ─────────────────────── Normalize / dedupe scopes ───────────────────────
 
@@ -331,42 +360,89 @@ Write-Host ""
 Write-Host "Total unique App Insights resources: $($deduped.Count)"
 
 if ($deduped.Count -eq 0) {
-    Write-Warning "No App Insights resources found. main.bicepparam will not be modified."
+    Write-Warning "No App Insights resources found. $ParamFile will not be modified."
     return
 }
 
 # ─────────────────────────── Build the new block ───────────────────────────
+#
+# Emit either Bicep (`param appInsightsInstances = [ ... ]`, colon-separated, single
+# quotes, `//` comments) or Terraform (`app_insights_instances = [ ... ]`, `=`-separated,
+# double quotes, trailing commas, `#` comments) depending on -Backend.
 
 $sb = [System.Text.StringBuilder]::new()
-[void] $sb.AppendLine('param appInsightsInstances = [')
+if ($Backend -eq 'tf') {
+    [void] $sb.AppendLine('app_insights_instances = [')
+} else {
+    [void] $sb.AppendLine('param appInsightsInstances = [')
+}
+
+# The connector's child-resource name is the App Insights resource name, and the
+# Agent DataConnector RP caps that at 32 characters — for BOTH Bicep and Terraform.
+# Collect any over-long names so we can warn (the entry is still written; the operator
+# shortens the `name`/`resource_id` mismatch or picks a shorter connector name).
+$maxConnectorNameLength = 32
+$longNames = New-Object System.Collections.Generic.List[object]
 
 $grouped = $deduped | Group-Object subscriptionId | Sort-Object Name
 foreach ($g in $grouped) {
-    [void] $sb.AppendLine("  // ─── Subscription $($g.Name) ───")
+    $banner = "─── Subscription $($g.Name) ───"
+    if ($Backend -eq 'tf') {
+        [void] $sb.AppendLine("  # $banner")
+    } else {
+        [void] $sb.AppendLine("  // $banner")
+    }
     foreach ($ai in ($g.Group | Sort-Object name)) {
         if ([string]::IsNullOrWhiteSpace($ai.appId)) {
             Write-Warning "  ⚠  '$($ai.name)' has no AppId — skipping."
             continue
         }
+        if ($ai.name.Length -gt $maxConnectorNameLength) {
+            $longNames.Add([pscustomobject]@{ Name = $ai.name; Length = $ai.name.Length })
+        }
         [void] $sb.AppendLine('  {')
-        [void] $sb.AppendLine("    name: '$($ai.name)'")
-        [void] $sb.AppendLine("    resourceId: '$($ai.id)'")
-        [void] $sb.AppendLine("    appId: '$($ai.appId)'")
-        [void] $sb.AppendLine('  }')
+        if ($Backend -eq 'tf') {
+            [void] $sb.AppendLine("    name        = `"$($ai.name)`"")
+            [void] $sb.AppendLine("    resource_id = `"$($ai.id)`"")
+            [void] $sb.AppendLine("    app_id      = `"$($ai.appId)`"")
+            [void] $sb.AppendLine('  },')
+        } else {
+            [void] $sb.AppendLine("    name: '$($ai.name)'")
+            [void] $sb.AppendLine("    resourceId: '$($ai.id)'")
+            [void] $sb.AppendLine("    appId: '$($ai.appId)'")
+            [void] $sb.AppendLine('  }')
+        }
     }
 }
 [void] $sb.Append(']')
 $newBlock = $sb.ToString()
 
+# ── Warn on connector names that exceed the 32-char Agent DataConnector limit ──
+# Applies to both backends: Terraform blocks these at plan time (variable validation),
+# and Bicep fails with a 400 (InvalidRequestParameter) mid-deployment.
+if ($longNames.Count -gt 0) {
+    Write-Warning "$($longNames.Count) connector name(s) exceed the $maxConnectorNameLength-character limit (applies to both Bicep and Terraform):"
+    foreach ($ln in ($longNames | Sort-Object Length -Descending)) {
+        Write-Warning "    • '$($ln.Name)' ($($ln.Length) chars)"
+    }
+    Write-Warning "  Shorten the 'name' field for each in $ParamFile before deploying, or the connector create will fail."
+}
+
 # ─────────────────────────── Splice into the file ───────────────────────────
 
-$content = Get-Content -LiteralPath $BicepParamFile -Raw
+$content = Get-Content -LiteralPath $ParamFile -Raw
 
-# Match the whole `param appInsightsInstances = [ ... ]` block (multi-line, non-greedy).
-# The trailing `\]` anchor is not required to be at start of line, which is more robust.
-$pattern = '(?ms)^param\s+appInsightsInstances\s*=\s*\[.*?^\]'
+# Match the whole array block (multi-line, non-greedy). The trailing `]` anchor is not
+# required to be at start of line, which is more robust.
+if ($Backend -eq 'tf') {
+    $pattern     = '(?ms)^app_insights_instances\s*=\s*\[.*?^\]'
+    $blockLabel  = 'app_insights_instances = [ ... ]'
+} else {
+    $pattern     = '(?ms)^param\s+appInsightsInstances\s*=\s*\[.*?^\]'
+    $blockLabel  = 'param appInsightsInstances = [ ... ]'
+}
 if ($content -notmatch $pattern) {
-    throw "Could not locate 'param appInsightsInstances = [ ... ]' block in $BicepParamFile."
+    throw "Could not locate '$blockLabel' block in $ParamFile."
 }
 
 $newContent = [regex]::Replace(
@@ -376,12 +452,12 @@ $newContent = [regex]::Replace(
     [System.Text.RegularExpressions.RegexOptions]::Multiline -bor [System.Text.RegularExpressions.RegexOptions]::Singleline
 )
 
-if ($PSCmdlet.ShouldProcess($BicepParamFile, 'Update appInsightsInstances block')) {
+if ($PSCmdlet.ShouldProcess($ParamFile, "Update $($Backend) instances block")) {
     # Preserve original line endings if possible
     $encoding = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($BicepParamFile, $newContent, $encoding)
+    [System.IO.File]::WriteAllText($ParamFile, $newContent, $encoding)
     Write-Host ""
-    Write-Host "✅ Updated $BicepParamFile"
+    Write-Host "✅ Updated $ParamFile"
 } else {
     Write-Host ""
     Write-Host "─── Proposed new block (WhatIf) ───"

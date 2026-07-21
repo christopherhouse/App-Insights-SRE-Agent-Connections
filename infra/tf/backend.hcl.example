@@ -1,0 +1,18 @@
+# backend.hcl.example
+#
+# The azurerm backend is declared with partial config in providers.tf, so the concrete
+# state-storage coordinates are supplied at init time from a local backend.hcl (which is
+# gitignored — keep your real values out of the repo):
+#
+#   cp backend.hcl.example backend.hcl     # then fill in the values below
+#   terraform init -backend-config=backend.hcl
+#
+# To repoint an already-initialised working dir at a different state location:
+#   terraform init -reconfigure -backend-config=backend.hcl
+
+subscription_id      = "<state-storage-subscription-id>"
+resource_group_name  = "<state-storage-rg>"
+storage_account_name = "<state-storage-account>"
+container_name       = "<state-container>"           # e.g. tfstate — must already exist
+key                  = "connect-app-insights-sre-agent.tfstate"
+use_azuread_auth     = true                           # auth with your az login identity (no keys)

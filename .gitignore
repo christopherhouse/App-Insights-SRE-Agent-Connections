@@ -6,6 +6,23 @@ main.json
 # Bicep restore/cache
 .bicep/
 
+# ─── Terraform ─────────────────────────────────────────────────────────
+# Provider plugins & local state cache
+**/.terraform/
+# State files (state lives in the remote azurerm backend)
+*.tfstate
+*.tfstate.*
+# Crash logs & saved plans
+crash.log
+crash.*.log
+*.tfplan
+# Local backend overrides (checked-in example is backend.hcl.example)
+backend.hcl
+# Local var overrides — keep the checked-in terraform.tfvars, ignore local ones
+*.local.tfvars
+*.secret.tfvars
+*.auto.tfvars
+
 # ─── Azure CLI / azd ───────────────────────────────────────────────────
 .azure/
 azd-cache/
