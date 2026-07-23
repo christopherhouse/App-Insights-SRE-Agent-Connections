@@ -13,7 +13,7 @@
       tf    -> `app_insights_instances = [ ... ]`     in infra/tf/terraform.tfvars
 
     Scopes: any combination of -Subscriptions, -ResourceGroups, and -Tags. Tags may be
-    supplied on their own — in which case every enabled subscription visible to the
+    supplied on their own - in which case every enabled subscription visible to the
     caller is scanned and filtered by the tag selector. Tag matches consider tags on the
     App Insights resource OR on its parent resource group.
 
@@ -36,7 +36,7 @@
 
 .PARAMETER Tags
     Array of tag filters. Each entry is either "key=value" (exact, case-insensitive match)
-    or bare "key" (presence check — any value).
+    or bare "key" (presence check - any value).
 
     A resource matches a tag entry if the tag is present on the App Insights resource
     itself OR on its parent resource group.
@@ -64,13 +64,13 @@
     Show the proposed new block without writing to disk.
 
 .EXAMPLE
-    # Bicep (default) — two full subs plus one RG in a third sub.
+    # Bicep (default) - two full subs plus one RG in a third sub.
     ./Update-AppInsightsInstances.ps1 `
         -Subscriptions '<sub-id-1>','<sub-id-2>' `
         -ResourceGroups '<sub-id-3>/<rg-name>'
 
 .EXAMPLE
-    # Terraform — write the same scan into infra/tf/terraform.tfvars instead.
+    # Terraform - write the same scan into infra/tf/terraform.tfvars instead.
     ./Update-AppInsightsInstances.ps1 -Backend tf -Subscriptions '<sub-id-1>'
 
 .EXAMPLE
@@ -114,7 +114,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# ─────────────────────────── Pre-flight ───────────────────────────
+# --------------------------- Pre-flight ---------------------------
 
 if ($Subscriptions.Count -eq 0 -and $ResourceGroups.Count -eq 0 -and $Tags.Count -eq 0) {
     throw "Provide at least one value in -Subscriptions, -ResourceGroups, or -Tags."
@@ -145,7 +145,7 @@ $ParamFile = (Resolve-Path $ParamFile).Path
 Write-Host "Backend:     $Backend"
 Write-Host "Target file: $ParamFile"
 
-# ─────────────────────── Normalize / dedupe scopes ───────────────────────
+# ----------------------- Normalize / dedupe scopes -----------------------
 
 $subSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($s in $Subscriptions) {
@@ -164,13 +164,13 @@ foreach ($spec in $ResourceGroups) {
     $sub = $parts[0]; $rg = $parts[1]
 
     if ($subSet.Contains($sub)) {
-        Write-Host "  ⏭  Skipping RG '$rg' — subscription '$sub' is already being scanned in full."
+        Write-Host "  [skip]  Skipping RG '$rg' - subscription '$sub' is already being scanned in full."
         continue
     }
     $rgScopes.Add([pscustomobject]@{ Subscription = $sub; ResourceGroup = $rg })
 }
 
-# ─────────────────────── Parse tag filters ───────────────────────
+# ----------------------- Parse tag filters -----------------------
 
 $parsedTags = New-Object System.Collections.Generic.List[object]
 foreach ($t in $Tags) {
@@ -189,7 +189,7 @@ foreach ($t in $Tags) {
     }
 }
 
-# ── Tags-only: discover all enabled subscriptions the caller can see ──
+# -- Tags-only: discover all enabled subscriptions the caller can see --
 
 if ($subSet.Count -eq 0 -and $rgScopes.Count -eq 0 -and $parsedTags.Count -gt 0) {
     Write-Host "No -Subscriptions/-ResourceGroups given; enumerating enabled subscriptions..."
@@ -207,19 +207,19 @@ if ($subSet.Count -eq 0 -and $rgScopes.Count -eq 0 -and $parsedTags.Count -gt 0)
 
 Write-Host ""
 Write-Host "Scopes to scan:"
-foreach ($s in $subSet) { Write-Host "  • Subscription $s (full)" }
-foreach ($r in $rgScopes) { Write-Host "  • $($r.Subscription) / $($r.ResourceGroup)" }
+foreach ($s in $subSet) { Write-Host "  - Subscription $s (full)" }
+foreach ($r in $rgScopes) { Write-Host "  - $($r.Subscription) / $($r.ResourceGroup)" }
 if ($parsedTags.Count -gt 0) {
     Write-Host ""
     Write-Host "Tag filter (match=$TagMatch, resource OR resource-group tags):"
     foreach ($p in $parsedTags) {
-        if ($null -eq $p.Value) { Write-Host "  • $($p.Key) (any value)" }
-        else                    { Write-Host "  • $($p.Key) = $($p.Value)" }
+        if ($null -eq $p.Value) { Write-Host "  - $($p.Key) (any value)" }
+        else                    { Write-Host "  - $($p.Key) = $($p.Value)" }
     }
 }
 Write-Host ""
 
-# ─────────────────────── Build tag KQL clause ───────────────────────
+# ----------------------- Build tag KQL clause -----------------------
 
 function Get-TagKqlFragments {
     param(
@@ -252,7 +252,7 @@ function Get-TagKqlFragments {
 
 $tagKql = Get-TagKqlFragments -ParsedTags $parsedTags -Match $TagMatch
 
-# ─────────────────────────── Resource Graph ───────────────────────────
+# --------------------------- Resource Graph ---------------------------
 
 function Invoke-Graph {
     param(
@@ -261,7 +261,7 @@ function Invoke-Graph {
     )
 
     # Collapse to a single line. On Windows, `az` is a .cmd shim that routes args
-    # through cmd.exe — multi-line strings passed to -q get truncated at the first
+    # through cmd.exe - multi-line strings passed to -q get truncated at the first
     # newline, which silently drops every KQL filter after `Resources`. Single-line
     # queries dodge that entirely.
     $singleLine = (
@@ -312,7 +312,7 @@ function Invoke-Graph {
         if ($pageCount -lt $pageSize) { break }
         $skip += $pageCount
         if ($skip -ge 10000) {
-            Write-Warning "Hit Resource Graph paging ceiling of 10,000 rows — results may be incomplete. Narrow your scopes."
+            Write-Warning "Hit Resource Graph paging ceiling of 10,000 rows - results may be incomplete. Narrow your scopes."
             break
         }
     }
@@ -320,34 +320,34 @@ function Invoke-Graph {
     return , $all.ToArray()
 }
 
-# Single-line KQL — see note in Invoke-Graph about `az` on Windows.
+# Single-line KQL - see note in Invoke-Graph about `az` on Windows.
 $baseFilter     = "| where type =~ 'microsoft.insights/components'"
 $baseProjection = "| project name, id, subscriptionId, resourceGroup, appId = tostring(properties.AppId) | order by subscriptionId asc, name asc"
 
-# Optional tag-filter fragments (empty strings when -Tags not provided → zero query overhead).
+# Optional tag-filter fragments (empty strings when -Tags not provided -> zero query overhead).
 $tagJoin  = $tagKql.JoinClause
 $tagWhere = $tagKql.WhereClause
 
 $results = New-Object System.Collections.Generic.List[object]
 
-# Full-subscription scans (batched — Resource Graph accepts multiple --subscriptions)
+# Full-subscription scans (batched - Resource Graph accepts multiple --subscriptions)
 if ($subSet.Count -gt 0) {
     $subArr = @($subSet)
-    Write-Host "🔍 Scanning $($subArr.Count) subscription(s) in full..."
+    Write-Host "[scan] Scanning $($subArr.Count) subscription(s) in full..."
     $q = "Resources $baseFilter $tagJoin $tagWhere $baseProjection"
     $rows = Invoke-Graph -Query $q -SubscriptionIds $subArr
-    Write-Host "   → found $($rows.Count) App Insights resource(s)."
+    Write-Host "   -> found $($rows.Count) App Insights resource(s)."
     foreach ($r in $rows) { [void] $results.Add($r) }
 }
 
 # Per-RG scans
 foreach ($scope in $rgScopes) {
-    Write-Host "🔍 Scanning $($scope.Subscription) / $($scope.ResourceGroup)..."
+    Write-Host "[scan] Scanning $($scope.Subscription) / $($scope.ResourceGroup)..."
     # KQL string escape: single quotes doubled
     $rgEscaped = $scope.ResourceGroup.Replace("'", "''")
     $q = "Resources $baseFilter | where resourceGroup =~ '$rgEscaped' $tagJoin $tagWhere $baseProjection"
     $rows = Invoke-Graph -Query $q -SubscriptionIds @($scope.Subscription)
-    Write-Host "   → found $($rows.Count) App Insights resource(s)."
+    Write-Host "   -> found $($rows.Count) App Insights resource(s)."
     foreach ($r in $rows) { [void] $results.Add($r) }
 }
 
@@ -364,7 +364,7 @@ if ($deduped.Count -eq 0) {
     return
 }
 
-# ─────────────────────────── Build the new block ───────────────────────────
+# --------------------------- Build the new block ---------------------------
 #
 # Emit either Bicep (`param appInsightsInstances = [ ... ]`, colon-separated, single
 # quotes, `//` comments) or Terraform (`app_insights_instances = [ ... ]`, `=`-separated,
@@ -378,7 +378,7 @@ if ($Backend -eq 'tf') {
 }
 
 # The connector's child-resource name is the App Insights resource name, and the
-# Agent DataConnector RP caps that at 32 characters — for BOTH Bicep and Terraform.
+# Agent DataConnector RP caps that at 32 characters - for BOTH Bicep and Terraform.
 # Collect any over-long names so we can warn (the entry is still written; the operator
 # shortens the `name`/`resource_id` mismatch or picks a shorter connector name).
 $maxConnectorNameLength = 32
@@ -386,7 +386,7 @@ $longNames = New-Object System.Collections.Generic.List[object]
 
 $grouped = $deduped | Group-Object subscriptionId | Sort-Object Name
 foreach ($g in $grouped) {
-    $banner = "─── Subscription $($g.Name) ───"
+    $banner = "--- Subscription $($g.Name) ---"
     if ($Backend -eq 'tf') {
         [void] $sb.AppendLine("  # $banner")
     } else {
@@ -394,7 +394,7 @@ foreach ($g in $grouped) {
     }
     foreach ($ai in ($g.Group | Sort-Object name)) {
         if ([string]::IsNullOrWhiteSpace($ai.appId)) {
-            Write-Warning "  ⚠  '$($ai.name)' has no AppId — skipping."
+            Write-Warning "  !  '$($ai.name)' has no AppId - skipping."
             continue
         }
         if ($ai.name.Length -gt $maxConnectorNameLength) {
@@ -417,18 +417,18 @@ foreach ($g in $grouped) {
 [void] $sb.Append(']')
 $newBlock = $sb.ToString()
 
-# ── Warn on connector names that exceed the 32-char Agent DataConnector limit ──
+# -- Warn on connector names that exceed the 32-char Agent DataConnector limit --
 # Applies to both backends: Terraform blocks these at plan time (variable validation),
 # and Bicep fails with a 400 (InvalidRequestParameter) mid-deployment.
 if ($longNames.Count -gt 0) {
     Write-Warning "$($longNames.Count) connector name(s) exceed the $maxConnectorNameLength-character limit (applies to both Bicep and Terraform):"
     foreach ($ln in ($longNames | Sort-Object Length -Descending)) {
-        Write-Warning "    • '$($ln.Name)' ($($ln.Length) chars)"
+        Write-Warning "    - '$($ln.Name)' ($($ln.Length) chars)"
     }
     Write-Warning "  Shorten the 'name' field for each in $ParamFile before deploying, or the connector create will fail."
 }
 
-# ─────────────────────────── Splice into the file ───────────────────────────
+# --------------------------- Splice into the file ---------------------------
 
 $content = Get-Content -LiteralPath $ParamFile -Raw
 
@@ -457,9 +457,9 @@ if ($PSCmdlet.ShouldProcess($ParamFile, "Update $($Backend) instances block")) {
     $encoding = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ParamFile, $newContent, $encoding)
     Write-Host ""
-    Write-Host "✅ Updated $ParamFile"
+    Write-Host "[OK] Updated $ParamFile"
 } else {
     Write-Host ""
-    Write-Host "─── Proposed new block (WhatIf) ───"
+    Write-Host "--- Proposed new block (WhatIf) ---"
     Write-Host $newBlock
 }
