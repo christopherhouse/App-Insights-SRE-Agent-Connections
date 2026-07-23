@@ -397,17 +397,23 @@ foreach ($g in $grouped) {
             Write-Warning "  !  '$($ai.name)' has no AppId - skipping."
             continue
         }
-        if ($ai.name.Length -gt $maxConnectorNameLength) {
-            $longNames.Add([pscustomobject]@{ Name = $ai.name; Length = $ai.name.Length })
+        # Connector name is prefixed with 'conn-' and capped at 32 chars (the Agent
+        # DataConnector RP limit). If the prefixed name is too long, truncate it and
+        # record the original so we can warn.
+        $connName = "conn-$($ai.name)"
+        if ($connName.Length -gt $maxConnectorNameLength) {
+            $original = $connName
+            $connName = $connName.Substring(0, $maxConnectorNameLength)
+            $longNames.Add([pscustomobject]@{ Original = $original; Length = $original.Length; Truncated = $connName })
         }
         [void] $sb.AppendLine('  {')
         if ($Backend -eq 'tf') {
-            [void] $sb.AppendLine("    name        = `"$($ai.name)`"")
+            [void] $sb.AppendLine("    name        = `"$connName`"")
             [void] $sb.AppendLine("    resource_id = `"$($ai.id)`"")
             [void] $sb.AppendLine("    app_id      = `"$($ai.appId)`"")
             [void] $sb.AppendLine('  },')
         } else {
-            [void] $sb.AppendLine("    name: '$($ai.name)'")
+            [void] $sb.AppendLine("    name: '$connName'")
             [void] $sb.AppendLine("    resourceId: '$($ai.id)'")
             [void] $sb.AppendLine("    appId: '$($ai.appId)'")
             [void] $sb.AppendLine('  }')
@@ -417,15 +423,16 @@ foreach ($g in $grouped) {
 [void] $sb.Append(']')
 $newBlock = $sb.ToString()
 
-# -- Warn on connector names that exceed the 32-char Agent DataConnector limit --
-# Applies to both backends: Terraform blocks these at plan time (variable validation),
-# and Bicep fails with a 400 (InvalidRequestParameter) mid-deployment.
+# -- Warn on connector names that were truncated to fit the 32-char limit --
+# The 'conn-' prefix plus the resource name exceeded the Agent DataConnector cap,
+# so the emitted 'name' was truncated. Truncation can collide if two resources share
+# a long prefix, so surface these for the operator to review.
 if ($longNames.Count -gt 0) {
-    Write-Warning "$($longNames.Count) connector name(s) exceed the $maxConnectorNameLength-character limit (applies to both Bicep and Terraform):"
+    Write-Warning "$($longNames.Count) connector name(s) exceeded the $maxConnectorNameLength-character limit and were truncated:"
     foreach ($ln in ($longNames | Sort-Object Length -Descending)) {
-        Write-Warning "    - '$($ln.Name)' ($($ln.Length) chars)"
+        Write-Warning "    - '$($ln.Original)' ($($ln.Length) chars) -> '$($ln.Truncated)'"
     }
-    Write-Warning "  Shorten the 'name' field for each in $ParamFile before deploying, or the connector create will fail."
+    Write-Warning "  Review the truncated 'name' field(s) in $ParamFile for uniqueness before deploying."
 }
 
 # --------------------------- Splice into the file ---------------------------
